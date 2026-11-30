@@ -1,5 +1,5 @@
 /*
-    Preset Buttons Pro v1.0 by riverklause
+    Preset Buttons Pro v1.1 by riverklause
     (Hide/Show in Settings + 显示全部 + SavedDefaultBank + 方案A 已补全 + EN/CN)
 */
 
@@ -10,49 +10,132 @@ const pluginButtonPresetsPro = true;
 
 (() => {
 
+// The admin setup page also loads enabled plugins; only the main page needs this UI.
+if (/(^|\/)setup\/?$/.test(window.location.pathname)) {
+  return;
+}
+
 //////////////////////////////////////////////////
 
-const bankMenuLocation = 'top' // ims, bw, ant, eq, top, top-replace, hidden
-const bankMenuPosition = 'after' // before, after
-const bankMenuPaddingLeft = '15' // value in px
-const bankMenuPaddingRight = '0' // value in px
-const bankMenuBorderLeftRadius = true; // true, false
-const bankMenuBorderRightRadius = true; // true, false
-const bankMenuCustomWidth = 'default'; // default, value in px or %
-const bankName = 'Bank'; // dropdown menu name
-const bankQuantity = 4; // total number of banks ranging from 3-8 (for 'top' or 'top-replace' use either 4 or 8)
-const presetCount = 20; // number of presets per bank (default: 20)
+const defaultBankQuantity = 4; // fallback when no config/meta is present
+const defaultPresetCount = 20; // fallback when no config/meta is present
+const minBankQuantity = 3;
+const maxBankQuantity = 8;
+const minPresetCount = 1;
+const maxPresetCount = 50;
+
 const optionHidePresetButtons = true; // true, false  <-- 设为 true 则向SETTINGS面板注入 HIDE PRESET BUTTONS 复选框
 const optionHideDisplayAll = false; // true, false <-- 设为 true 则向SETTINGS面板注入 Show All 复选框
 const optionSaveAntenna = (!!document.getElementById('data-ant')); // (!!document.getElementById('data-ant')), true, false
 const optionAntennaDisplay = 'number'; // number, letter
 const optionHighlightSelectedPreset = true; // true, false
 const enableStationNameEdit = true; // enable double-click to edit station name
-const enableBankRename = true; // enable bank renaming
-
-// Default preset data - generated based on presetCount
-const defaultPresetData = (function(count) {
-  const data = {
-    values: [],
-    antennas: [],
-    ps: [],
-    tooltips: [],
-    stationNames: [],
-    names: []
-  };
-  for (let i = 0; i < count; i++) {
-    data.values.push(87.5);
-    data.antennas.push('');
-    data.ps.push('');
-    data.tooltips.push('');
-    data.stationNames.push('');
-    data.names.push('');
-  }
-  return data;
-})(presetCount);
 
 // Custom bank names
 const defaultBankNames = ['', '', '', '', '', '', '', ''];
+const bankKeys = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+
+const pluginVersion = '1.1';
+const pluginName = 'Preset Buttons Pro';
+
+// ===== localStorage keys =====
+const DISPLAY_KEY_ButtonPresets = 'bppHidden';
+const DISPLAY_ALL_KEY = 'bppDisplayAll';
+const SAVED_BANK_KEY = 'bppSavedDefaultBank';
+const LANG_KEY = 'bppLang';
+const META_KEY = 'bppMeta';
+
+function bankKey(bank) {
+  return 'bppBank' + bank;
+}
+
+function clampInt(value, min, max, fallback) {
+  const parsed = parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+// Migrate legacy localStorage keys (buttonPresetsA, SavedDefaultBank, ...) to the bpp namespace once.
+function migrateLegacyStorage() {
+  const keyMap = {
+    'buttonPresetsHidden': DISPLAY_KEY_ButtonPresets,
+    'buttonPresetsDisplayAll': DISPLAY_ALL_KEY,
+    'buttonPresetsBankNames': 'bppBankNames',
+    'SavedDefaultBank': SAVED_BANK_KEY,
+    'presetButtonsLang': LANG_KEY
+  };
+  try {
+    Object.keys(keyMap).forEach(function (legacyKey) {
+      const value = localStorage.getItem(legacyKey);
+      if (value === null) return;
+      if (localStorage.getItem(keyMap[legacyKey]) === null) {
+        localStorage.setItem(keyMap[legacyKey], value);
+      }
+      localStorage.removeItem(legacyKey);
+    });
+
+    bankKeys.forEach(function (bank) {
+      const legacyKey = 'buttonPresets' + bank;
+      const value = localStorage.getItem(legacyKey);
+      if (value === null) return;
+      if (localStorage.getItem(bankKey(bank)) === null) {
+        localStorage.setItem(bankKey(bank), value);
+      }
+      localStorage.removeItem(legacyKey);
+    });
+
+    if (localStorage.getItem(META_KEY) === null) {
+      const raw = localStorage.getItem(bankKey('A'));
+      const firstBank = raw ? JSON.parse(raw) : null;
+      if (firstBank && Array.isArray(firstBank.values) && firstBank.values.length > 0) {
+        let existingBanks = 0;
+        bankKeys.forEach(function (bank) {
+          if (localStorage.getItem(bankKey(bank)) !== null) existingBanks++;
+        });
+        localStorage.setItem(META_KEY, JSON.stringify({
+          presetCount: clampInt(firstBank.values.length, minPresetCount, maxPresetCount, defaultPresetCount),
+          bankQuantity: clampInt(Math.max(defaultBankQuantity, existingBanks), minBankQuantity, maxBankQuantity, defaultBankQuantity)
+        }));
+      }
+    }
+  } catch (e) {
+    console.warn(`[${pluginName}] Legacy storage migration failed:`, e);
+  }
+}
+
+function readMetaCounts() {
+  try {
+    const meta = JSON.parse(localStorage.getItem(META_KEY));
+    if (meta && typeof meta === 'object') {
+      return {
+        presetCount: clampInt(meta.presetCount, minPresetCount, maxPresetCount, defaultPresetCount),
+        bankQuantity: clampInt(meta.bankQuantity, minBankQuantity, maxBankQuantity, defaultBankQuantity)
+      };
+    }
+  } catch (e) {
+    console.warn(`[${pluginName}] Invalid preset meta, using defaults:`, e);
+  }
+  return { presetCount: defaultPresetCount, bankQuantity: defaultBankQuantity };
+}
+
+function writeMetaCounts() {
+  try {
+    localStorage.setItem(META_KEY, JSON.stringify({
+      presetCount: presetCount,
+      bankQuantity: bankQuantity
+    }));
+  } catch (e) {
+    console.warn(`[${pluginName}] Unable to save preset meta:`, e);
+  }
+}
+
+migrateLegacyStorage();
+
+const initialCounts = readMetaCounts();
+let presetCount = initialCounts.presetCount;
+let bankQuantity = initialCounts.bankQuantity;
+
+writeMetaCounts();
 
 // ===== Server-side config storage =====
 const serverConfigPath = '';
@@ -81,25 +164,12 @@ let _resolvedConfigPath = serverConfigPath;
 
 //////////////////////////////////////////////////
 
-const pluginVersion = '1.0';
-const pluginName = "Preset Buttons Pro";
-
-// ===== localStorage keys =====
-const DISPLAY_KEY_ButtonPresets = 'buttonPresetsHidden';
-const DISPLAY_ALL_KEY = 'buttonPresetsDisplayAll';
-const SAVED_BANK_KEY = 'SavedDefaultBank';
-const LANG_KEY = 'presetButtonsLang';
-
 // ===== state =====
 let bankDisplayAll = false;
 let SavedDefaultBank = 'A';
 
-let currentPresetIndex = 0;
-let currentPresetBank = 'A';
 let frequencyObserver;
 let lastUsedPreset = null;
-let keysPressed = new Set();
-let hasUsedKeyboardNavigation = false;
 
 // ===== language =====
 let currentLang = localStorage.getItem(LANG_KEY) || 'en'; // 'cn' | 'en'
@@ -111,7 +181,43 @@ const i18n = {
     import: '导入本地配置',
     export: '导出配置文件',
     cloudLoad: '从服务器加载',
-    langSwitch: 'EN / 中文'
+    langSwitch: 'EN / 中文',
+    bankLabel: '频道',
+    allBanks: '全部',
+    saveTitle: '保存预设 #{n} 到 {bank}',
+    saveInfo: '频率: {freq} MHz',
+    save: '保存',
+    cancel: '取消',
+    savedToast: '预设 <strong>#{n}</strong>{name} 已保存到 <b>{bank}</b>{ant}',
+    savedName: ' <i>({name})</i>',
+    antSuffix: ' (天线 {ant})',
+    hiddenToast: '预设按钮已隐藏。',
+    restoredToast: '预设按钮已恢复显示。',
+    nameUpdated: '预设 #{n} 的电台名已更新为 <strong>{name}</strong>。',
+    nameEditTitle: '编辑预设 #{n} 的电台名：',
+    nameEmpty: '（空）',
+    exported: '已导出全部 {banks} 个 bank（每个 {count} 个预设）。',
+    imported: '成功导入 <strong>{n}</strong> 个 bank{format}。',
+    formatConfig: '（配置格式）',
+    formatLegacy: '（旧格式）',
+    importError: '导入预设数据出错：{msg}',
+    storageError: '保存预设失败：{msg}',
+    loadProgress: '正在从服务端加载配置...',
+    loadSuccess: '已从服务端加载配置（{n} 个 bank）<br><small>{path}</small>',
+    loadError: '<strong>未找到配置文件</strong><br>路径：<code>{path}</code><br><br>请将 <code>presets_config.json</code> 放到插件目录：<br><code>/js/plugins/ButtonPresets/</code><br><strong>如果以上无误，那么注意是否脚本出错了！</strong>',
+    hideSettingsLabel: '隐藏预设按钮',
+    hideSettingsTooltip: '如果你不想使用预设按钮，请启用此项。',
+    showAllSettingsLabel: '显示全部预设',
+    showAllSettingsTooltip: '启用后在屏幕上显示所有 bank 的预设。',
+    dataLossTitle: '确认应用配置',
+    dataLossInfo: '配置会把预设数从 {oldPresets} 改为 {newPresets}，bank 数从 {oldBanks} 改为 {newBanks}。\n超出新范围的预设和 bank 会被删除，确定继续吗？',
+    continue: '继续',
+    renameBank: '重命名当前频道',
+    renameBankTitle: '重命名频道“{bank}”',
+    renameBankInfo: '留空则恢复默认字母名称。',
+    bankRenamed: '频道“{bank}”已重命名为 <strong>{name}</strong>。',
+    bankRenamedDefault: '频道“{bank}”已恢复默认名称。',
+    renameBankDisabled: '“显示全部”模式下无法重命名，请先切回单个频道。'
   },
   en: {
     menu: 'Menu',
@@ -119,7 +225,43 @@ const i18n = {
     import: 'Import Local Config',
     export: 'Export Config',
     cloudLoad: 'Load From Server',
-    langSwitch: 'EN / 中文'
+    langSwitch: 'EN / 中文',
+    bankLabel: 'Bank',
+    allBanks: 'All',
+    saveTitle: 'Save preset #{n} to {bank}',
+    saveInfo: 'Frequency: {freq} MHz',
+    save: 'Save',
+    cancel: 'Cancel',
+    savedToast: 'Preset <strong>#{n}</strong>{name} saved to <b>{bank}</b>{ant}',
+    savedName: ' <i>({name})</i>',
+    antSuffix: ' (Ant {ant})',
+    hiddenToast: 'Preset Buttons hidden.',
+    restoredToast: 'Preset Buttons restored.',
+    nameUpdated: 'Station name for preset #{n} updated to <strong>{name}</strong>.',
+    nameEditTitle: 'Edit station name for preset #{n}:',
+    nameEmpty: '(empty)',
+    exported: 'All {banks} banks ({count} presets each) exported successfully.',
+    imported: 'Successfully imported <strong>{n}</strong> bank(s){format}.',
+    formatConfig: ' (config format)',
+    formatLegacy: ' (legacy format)',
+    importError: 'Error importing preset data: {msg}',
+    storageError: 'Unable to save presets: {msg}',
+    loadProgress: 'Loading config from server...',
+    loadSuccess: 'Config loaded from server ({n} banks)<br><small>{path}</small>',
+    loadError: '<strong>Config file not found</strong><br>Path: <code>{path}</code><br><br>Please put <code>presets_config.json</code> in the plugin folder:<br><code>/js/plugins/ButtonPresets/</code><br><strong>If the path is correct, check the browser console for script errors.</strong>',
+    hideSettingsLabel: 'Hide Preset Buttons',
+    hideSettingsTooltip: 'Enable if you do not want to use the preset buttons.',
+    showAllSettingsLabel: 'Show All Presets',
+    showAllSettingsTooltip: 'Enable to display all preset banks on screen.',
+    dataLossTitle: 'Apply configuration?',
+    dataLossInfo: 'This config changes presets from {oldPresets} to {newPresets} and banks from {oldBanks} to {newBanks}.\nPresets and banks outside the new range will be deleted. Continue?',
+    continue: 'Continue',
+    renameBank: 'Rename Current Bank',
+    renameBankTitle: 'Rename bank "{bank}"',
+    renameBankInfo: 'Leave empty to use the default letter.',
+    bankRenamed: 'Bank "{bank}" renamed to <strong>{name}</strong>.',
+    bankRenamedDefault: 'Bank "{bank}" restored to its default name.',
+    renameBankDisabled: 'Cannot rename while "Show all" is enabled. Switch back to a single bank first.'
   }
 };
 
@@ -127,10 +269,23 @@ function t(key) {
   return (i18n[currentLang] && i18n[currentLang][key]) || key;
 }
 
+function tf(key, vars) {
+  const data = vars || {};
+  return t(key).replace(/\{(\w+)\}/g, function (match, name) {
+    return Object.prototype.hasOwnProperty.call(data, name) ? String(data[name]) : match;
+  });
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, function (chr) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[chr];
+  });
+}
+
 // Additional styles
 let stylePresetsLayout = document.createElement('style');
 stylePresetsLayout.textContent = `
-  #plugin-presets-container {
+  #bpp-presets-container {
     width: 100%;
     margin-top: 20px;
     padding: 14px 10px;
@@ -141,7 +296,7 @@ stylePresetsLayout.textContent = `
     align-items: center;
   }
 
-  .preset-bank-title {
+  .bpp-bank-title {
     font-size: 14px;
     font-weight: 700;
     color: var(--color-text);
@@ -151,14 +306,14 @@ stylePresetsLayout.textContent = `
     opacity: 0.7;
   }
 
-  .preset-bank-title .bank-label-prefix {
+  .bpp-bank-title .bpp-bank-label-prefix {
     font-size: 12px;
     opacity: 0.5;
     margin-right: 6px;
     font-weight: 600;
   }
 
-  #presets-grid {
+  #bpp-presets-grid {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
@@ -168,7 +323,7 @@ stylePresetsLayout.textContent = `
     min-height: 50px;
   }
 
-  .preset-btn {
+  .bpp-preset-btn {
     width: 92px;
     height: 60px;
     min-width: 92px;
@@ -197,12 +352,12 @@ stylePresetsLayout.textContent = `
     touch-action: manipulation;
   }
 
-  .preset-btn:hover {
+  .bpp-preset-btn:hover {
     border-color: var(--color-4);
     background: rgba(59, 165, 252, 0.1);
   }
 
-  .preset-btn.preset-active {
+  .bpp-preset-btn.bpp-preset-active {
     border: 2px solid var(--color-4) !important;
     background: rgba(59, 165, 252, 0.3) !important;
     box-shadow: 0 0 15px rgba(59, 165, 252, 0.6);
@@ -211,13 +366,13 @@ stylePresetsLayout.textContent = `
     padding: 1px 5px;
   }
 
-  .preset-btn .preset-freq {
+  .bpp-preset-btn .bpp-preset-freq {
     font-size: 15px;
     font-weight: 700;
     line-height: 1.2;
   }
 
-  .preset-btn .preset-name {
+  .bpp-preset-btn .bpp-preset-name {
     font-size: 11px;
     opacity: 0.85;
     margin-top: 2px;
@@ -229,7 +384,7 @@ stylePresetsLayout.textContent = `
     line-height: 1.1;
   }
 
-  .preset-btn .preset-ant {
+  .bpp-preset-btn .bpp-preset-ant {
     position: absolute;
     top: 2px;
     right: 4px;
@@ -237,7 +392,7 @@ stylePresetsLayout.textContent = `
     opacity: 0.5;
   }
 
-  .preset-control-card {
+  .bpp-control-card {
     width: 92px;
     height: 60px;
     border: 1px solid var(--color-4);
@@ -253,7 +408,7 @@ stylePresetsLayout.textContent = `
     flex-shrink: 0;
   }
 
-  .preset-bank-card select {
+  .bpp-bank-card select {
     width: 100%;
     background: rgba(0,0,0,0.6);
     color: var(--color-text);
@@ -267,43 +422,43 @@ stylePresetsLayout.textContent = `
     color-scheme: dark;
   }
 
-  .preset-bank-card select:hover {
+  .bpp-bank-card select:hover {
     border-color: var(--color-4);
   }
 
-  .preset-bank-card .bank-card-label {
+  .bpp-bank-card .bpp-bank-card-label {
     font-size: 10px;
     opacity: 0.6;
     margin-bottom: -2px;
   }
 
-  .preset-menu-card {
+  .bpp-menu-card {
     cursor: pointer;
     transition: all 0.2s;
     position: relative;
   }
 
-  .preset-menu-card.dropdown-open {
+  .bpp-menu-card.bpp-dropdown-open {
     z-index: 99999;
   }
 
-  .preset-menu-card:hover {
+  .bpp-menu-card:hover {
     background: rgba(59, 165, 252, 0.25);
     border-color: var(--color-4);
   }
 
-  .preset-menu-card .menu-icon {
+  .bpp-menu-card .bpp-menu-icon {
     font-size: 16px;
     margin-bottom: 2px;
   }
 
-  .preset-menu-card .menu-label {
+  .bpp-menu-card .bpp-menu-label {
     font-size: 12px;
     opacity: 0.8;
     font-weight: 600;
   }
 
-  .preset-menu-dropdown {
+  .bpp-menu-dropdown {
     position: absolute;
     bottom: 100%;
     left: 50%;
@@ -319,11 +474,11 @@ stylePresetsLayout.textContent = `
     display: none;
   }
 
-  .preset-menu-dropdown.show {
+  .bpp-menu-dropdown.show {
     display: block;
   }
 
-  .preset-menu-dropdown button {
+  .bpp-menu-dropdown button {
     display: block;
     width: 100%;
     padding: 10px 14px;
@@ -341,21 +496,21 @@ stylePresetsLayout.textContent = `
     min-width: auto;
   }
 
-  .preset-menu-dropdown button:last-child {
+  .bpp-menu-dropdown button:last-child {
     border-bottom: none;
   }
 
-  .preset-menu-dropdown button:hover {
+  .bpp-menu-dropdown button:hover {
     background: #333;
   }
 
-  .preset-menu-dropdown button i {
+  .bpp-menu-dropdown button i {
     width: 18px;
     margin-right: 6px;
     opacity: 0.7;
   }
 
-  .preset-prompt-overlay {
+  .bpp-prompt-overlay {
     position: fixed;
     inset: 0;
     background: rgba(0,0,0,0.5);
@@ -364,7 +519,7 @@ stylePresetsLayout.textContent = `
     align-items: center;
     justify-content: center;
   }
-  .preset-prompt-box {
+  .bpp-prompt-box {
     background: #1c1c1c;
     border: 1px solid #444;
     border-radius: 8px;
@@ -374,18 +529,18 @@ stylePresetsLayout.textContent = `
     color: #eee;
     box-shadow: 0 8px 30px rgba(0,0,0,0.6);
   }
-  .preset-prompt-box .prompt-title {
+  .bpp-prompt-box .prompt-title {
     font-size: 14px;
     font-weight: 600;
     margin-bottom: 8px;
   }
-  .preset-prompt-box .prompt-info {
+  .bpp-prompt-box .prompt-info {
     font-size: 12px;
     opacity: 0.8;
     margin-bottom: 10px;
     white-space: pre-line;
   }
-  .preset-prompt-box input {
+  .bpp-prompt-box input {
     width: 100%;
     box-sizing: border-box;
     padding: 8px;
@@ -396,12 +551,12 @@ stylePresetsLayout.textContent = `
     color: #eee;
     margin-bottom: 12px;
   }
-  .preset-prompt-box .prompt-buttons {
+  .bpp-prompt-box .prompt-buttons {
     display: flex;
     gap: 8px;
     justify-content: flex-end;
   }
-  .preset-prompt-box button {
+  .bpp-prompt-box button {
     padding: 8px 16px;
     font-size: 13px;
     border-radius: 4px;
@@ -410,20 +565,20 @@ stylePresetsLayout.textContent = `
     color: #eee;
     cursor: pointer;
   }
-  .preset-prompt-box button.primary {
+  .bpp-prompt-box button.primary {
     background: var(--color-4, #3ba5fc);
     border-color: var(--color-4, #3ba5fc);
     color: #fff;
   }
 
   @media (max-width: 400px) {
-    .preset-btn .preset-freq { font-size: 17px; }
-    .preset-btn .preset-name { font-size: 12px; }
-    .preset-btn .preset-ant  { font-size: 11px; }
-    .preset-bank-card select { font-size: 13px; padding: 4px 5px; }
-    .preset-bank-card .bank-card-label { font-size: 12px; }
-    .preset-menu-card .menu-icon { font-size: 18px; }
-    .preset-menu-card .menu-label { font-size: 12px; }
+    .bpp-preset-btn .bpp-preset-freq { font-size: 17px; }
+    .bpp-preset-btn .bpp-preset-name { font-size: 12px; }
+    .bpp-preset-btn .bpp-preset-ant  { font-size: 11px; }
+    .bpp-bank-card select { font-size: 13px; padding: 4px 5px; }
+    .bpp-bank-card .bpp-bank-card-label { font-size: 12px; }
+    .bpp-menu-card .bpp-menu-icon { font-size: 18px; }
+    .bpp-menu-card .bpp-menu-label { font-size: 12px; }
   }
 `;
 document.head.appendChild(stylePresetsLayout);
@@ -434,10 +589,10 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
 function showPresetPrompt(title, infoText, suggestedName) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.className = 'preset-prompt-overlay';
+    overlay.className = 'bpp-prompt-overlay';
 
     const box = document.createElement('div');
-    box.className = 'preset-prompt-box';
+    box.className = 'bpp-prompt-box';
 
     const titleEl = document.createElement('div');
     titleEl.className = 'prompt-title';
@@ -460,7 +615,7 @@ function showPresetPrompt(title, infoText, suggestedName) {
     buttons.className = 'prompt-buttons';
 
     const cancelBtn = document.createElement('button');
-    cancelBtn.textContent = '取消';
+    cancelBtn.textContent = t('cancel');
     cancelBtn.addEventListener('click', function() {
       cleanup();
       resolve(null);
@@ -468,7 +623,7 @@ function showPresetPrompt(title, infoText, suggestedName) {
 
     const okBtn = document.createElement('button');
     okBtn.className = 'primary';
-    okBtn.textContent = '保存';
+    okBtn.textContent = t('save');
     okBtn.addEventListener('click', function() {
       const v = input.value;
       cleanup();
@@ -503,16 +658,76 @@ function showPresetPrompt(title, infoText, suggestedName) {
   });
 }
 
+// ===== Confirm dialog (used before a config shrinks the preset/bank count) =====
+function showConfirmPrompt(title, infoText) {
+  return new Promise(function (resolve) {
+    const overlay = document.createElement('div');
+    overlay.className = 'bpp-prompt-overlay';
+
+    const box = document.createElement('div');
+    box.className = 'bpp-prompt-box';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'prompt-title';
+    titleEl.textContent = title;
+    box.appendChild(titleEl);
+
+    if (infoText) {
+      const infoEl = document.createElement('div');
+      infoEl.className = 'prompt-info';
+      infoEl.textContent = infoText;
+      box.appendChild(infoEl);
+    }
+
+    const buttons = document.createElement('div');
+    buttons.className = 'prompt-buttons';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.textContent = t('cancel');
+
+    const okBtn = document.createElement('button');
+    okBtn.className = 'primary';
+    okBtn.textContent = t('continue');
+
+    function finish(value) {
+      document.removeEventListener('keydown', onKey);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      resolve(value);
+    }
+
+    function onKey(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      }
+    }
+
+    cancelBtn.addEventListener('click', function () { finish(false); });
+    okBtn.addEventListener('click', function () { finish(true); });
+
+    buttons.appendChild(cancelBtn);
+    buttons.appendChild(okBtn);
+    box.appendChild(buttons);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    document.addEventListener('keydown', onKey);
+    setTimeout(function () { okBtn.focus({ preventScroll: true }); }, 50);
+  });
+}
+
 // ===== Layout structure =====
 let buttonWrapper = document.createElement("div");
-buttonWrapper.id = "plugin-presets-container";
+buttonWrapper.id = "bpp-presets-container";
 
 let bankTitleEl = document.createElement("div");
-bankTitleEl.className = "preset-bank-title";
-bankTitleEl.innerHTML = '<span class="bank-label-prefix">' + bankName + ': </span><span class="bank-name-text">A</span>';
+bankTitleEl.className = "bpp-bank-title";
+bankTitleEl.innerHTML = '<span class="bpp-bank-label-prefix">' + t('bankLabel') + ': </span><span class="bpp-bank-name-text">A</span>';
 
 let buttonContainer = document.createElement("div");
-buttonContainer.id = "presets-grid";
+buttonContainer.id = "bpp-presets-grid";
 buttonContainer.style.display = "flex";
 buttonContainer.style.flexWrap = "wrap";
 buttonContainer.style.gap = "8px";
@@ -523,84 +738,89 @@ buttonWrapper.appendChild(bankTitleEl);
 buttonWrapper.appendChild(buttonContainer);
 
 // ===== localStorage helpers =====
-function getStoredData(bank) {
-  const key = `buttonPresets${bank}`;
-  let dataButtonPresets;
-  const stored = JSON.parse(localStorage.getItem(key));
-  if (stored) {
-    const ensureLength = (arr, fallback, count) => {
-      const result = [...arr];
-      while (result.length < count) result.push(fallback);
-      return result.slice(0, count);
-    };
-    dataButtonPresets = {
-      values: ensureLength(stored.values || [], 87.5, presetCount),
-      antennas: ensureLength(stored.antennas || [], '', presetCount),
-      ps: ensureLength(stored.ps || [], '', presetCount),
-      tooltips: ensureLength(stored.tooltips || [], '', presetCount),
-      stationNames: ensureLength(stored.stationNames || [], '', presetCount)
-    };
-  } else if (bank === "A") {
-    dataButtonPresets = {
-      values: [...defaultPresetData.values],
-      antennas: [...defaultPresetData.antennas],
-      ps: [...defaultPresetData.names],
-      tooltips: Array(presetCount).fill(''),
-      stationNames: Array(presetCount).fill('')
-    };
-  } else {
-    dataButtonPresets = {
-      values: Array(presetCount).fill(87.5),
-      antennas: Array(presetCount).fill(''),
-      ps: Array(presetCount).fill(''),
-      tooltips: Array(presetCount).fill(''),
-      stationNames: Array(presetCount).fill('')
-    };
-  }
-  return dataButtonPresets;
+function emptyBank(count) {
+  return {
+    values: Array(count).fill(87.5),
+    antennas: Array(count).fill(''),
+    ps: Array(count).fill(''),
+    stationNames: Array(count).fill('')
+  };
 }
 
-function saveToLocalStorage(bank, buttonValues, antennaValues, psValues, tooltipValues, stationNameValues) {
-  const sanitizedButtonValues = buttonValues.map(value => value === null ? "" : value);
-  const sanitizedAntennaValues = antennaValues.map(value => value === null ? "" : value);
-  const sanitizedPsValues = psValues.map(value => value === null ? "" : value);
-  const sanitizedTooltipValues = tooltipValues.map(value => value === null ? "" : value);
-  const sanitizedStationNameValues = (stationNameValues || []).map(value => value === null ? "" : value);
+// Accepts numbers/strings/null/missing entries and always returns exactly `count` items.
+function normalizeBankData(source, count) {
+  const data = source && typeof source === 'object' ? source : {};
+  const arrays = {
+    values: Array.isArray(data.values) ? data.values : [],
+    antennas: Array.isArray(data.antennas) ? data.antennas : [],
+    ps: Array.isArray(data.ps) ? data.ps : [],
+    stationNames: Array.isArray(data.stationNames) ? data.stationNames : []
+  };
 
-  localStorage.setItem(`buttonPresets${bank}`, JSON.stringify({
-    values: sanitizedButtonValues,
-    antennas: sanitizedAntennaValues,
-    ps: sanitizedPsValues,
-    tooltips: sanitizedTooltipValues,
-    stationNames: sanitizedStationNameValues
-  }));
+  const result = emptyBank(count);
+  for (let i = 0; i < count; i++) {
+    const freq = parseFloat(arrays.values[i]);
+    result.values[i] = Number.isFinite(freq) ? freq : 87.5;
+    ['antennas', 'ps', 'stationNames'].forEach(function (key) {
+      const value = arrays[key][i];
+      result[key][i] = value === null || value === undefined ? '' : String(value);
+    });
+  }
+  return result;
+}
+
+const warnedBankData = new Set();
+
+function getStoredData(bank) {
+  try {
+    const raw = localStorage.getItem(bankKey(bank));
+    return normalizeBankData(raw ? JSON.parse(raw) : null, presetCount);
+  } catch (e) {
+    if (!warnedBankData.has(bank)) {
+      warnedBankData.add(bank);
+      console.warn(`[${pluginName}] Invalid preset data for bank ${bank}, using defaults:`, e);
+    }
+    return emptyBank(presetCount);
+  }
+}
+
+function saveToLocalStorage(bank, buttonValues, antennaValues, psValues, stationNameValues) {
+  try {
+    localStorage.setItem(bankKey(bank), JSON.stringify(normalizeBankData({
+      values: buttonValues,
+      antennas: antennaValues,
+      ps: psValues,
+      stationNames: stationNameValues
+    }, presetCount)));
+  } catch (e) {
+    console.warn(`[${pluginName}] Unable to save presets for bank ${bank}:`, e);
+    if (typeof sendToast === 'function') {
+      sendToast('error', 'Preset Buttons', tf('storageError', { msg: e.message }), false, true);
+    }
+  }
 }
 
 let currentBank = 'A';
 
 function getBankDisplayNames() {
-  const stored = localStorage.getItem('buttonPresetsBankNames');
+  const stored = localStorage.getItem('bppBankNames');
   let customNames = [];
   if (stored) {
     try { customNames = JSON.parse(stored); } catch(e) { customNames = []; }
   }
-  const letterNames = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].slice(0, bankQuantity);
+  if (!Array.isArray(customNames)) customNames = [];
+  const letterNames = bankKeys.slice(0, bankQuantity);
   const result = [];
   for (let i = 0; i < bankQuantity; i++) {
-    result.push((customNames[i] && customNames[i].trim()) || (defaultBankNames[i] && defaultBankNames[i].trim()) || letterNames[i]);
+    const custom = customNames[i] === null || customNames[i] === undefined ? '' : String(customNames[i]).trim();
+    const fallback = defaultBankNames[i] ? String(defaultBankNames[i]).trim() : '';
+    result.push(custom || fallback || letterNames[i]);
   }
   return result;
 }
 
-let bankNames;
-let bankDisplayNames;
-
-if (bankQuantity >= 3 && bankQuantity <= 8) {
-  bankNames = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].slice(0, bankQuantity);
-} else {
-  bankNames = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].slice(0, 3);
-}
-bankDisplayNames = getBankDisplayNames();
+let bankNames = bankKeys.slice(0, bankQuantity);
+let bankDisplayNames = getBankDisplayNames();
 
 // ===== 完整性检查（无版本号）=====
 function isLocalStorageComplete() {
@@ -616,7 +836,7 @@ function isLocalStorageComplete() {
 
     // 3. 每个 bank 的数据必须存在且能被 JSON.parse，长度正确
     for (const bank of bankNames) {
-      const raw = localStorage.getItem(`buttonPresets${bank}`);
+      const raw = localStorage.getItem(`bppBank${bank}`);
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (!parsed || !Array.isArray(parsed.values)) return false;
@@ -624,7 +844,7 @@ function isLocalStorageComplete() {
     }
 
     // 4. bank 名可选，如果存在必须是合法 JSON 数组
-    const bankNamesRaw = localStorage.getItem('buttonPresetsBankNames');
+    const bankNamesRaw = localStorage.getItem('bppBankNames');
     if (bankNamesRaw !== null) {
       const parsedNames = JSON.parse(bankNamesRaw);
       if (!Array.isArray(parsedNames)) return false;
@@ -635,15 +855,6 @@ function isLocalStorageComplete() {
     console.warn(`[${pluginName}] localStorage integrity check failed:`, e);
     return false;
   }
-}
-
-function getTooltipValue() {
-  const dataStationNameElement = document.getElementById('data-station-name');
-  const dataPsElement = document.getElementById('data-ps');
-  if (dataStationNameElement && dataStationNameElement.offsetParent !== null) {
-    return dataStationNameElement.textContent.trim();
-  }
-  return dataPsElement ? dataPsElement.textContent.trim() : '';
 }
 
 function getCurrentAntennaValue() {
@@ -663,7 +874,7 @@ function getCurrentAntennaValue() {
 // ===== Update buttons =====
 function updateButtons() {
   buttonContainer.innerHTML = '';
-  buttonContainer.classList.toggle('show-all-presets', bankDisplayAll);
+  buttonContainer.classList.toggle('bpp-show-all-presets', bankDisplayAll);
   let buttonRows = 1;
 
   if (bankDisplayAll) {
@@ -680,16 +891,14 @@ function updateButtons() {
     let buttonValues = storedData.values;
     let antennaValues = storedData.antennas || [];
     let psValues = storedData.ps;
-    let tooltipValues = storedData.tooltips || [];
     let stationNameValues = storedData.stationNames || [];
 
     for (let i = 0; i < presetCount; i++) {
       (function(index, buttonBank) {
         let button = document.createElement("button");
-        const buttonId = bankDisplayAll ? `setFrequencyButton${buttonBank}${index}` : `setFrequencyButton${index}`;
+        const buttonId = bankDisplayAll ? `bpp-setFrequencyButton${buttonBank}${index}` : `bpp-setFrequencyButton${index}`;
         button.id = buttonId;
-        button.classList.add('preset-btn', 'tooltip-presets');
-        button.setAttribute('data-tooltip', tooltipValues[index] || psValues[index]);
+        button.classList.add('bpp-preset-btn');
 
         updateButton(button, buttonValues[index], index);
 
@@ -699,14 +908,10 @@ function updateButtons() {
           const dataStationNameElement = document.getElementById('data-station-name');
           const dataFrequency = dataFrequencyElement ? dataFrequencyElement.textContent : '87.5';
           const dataPs = dataPsElement ? dataPsElement.textContent : '';
-          const tooltipValue = (dataStationNameElement && dataStationNameElement.offsetParent !== null)
-            ? dataStationNameElement.textContent
-            : dataPs;
 
           const newFrequency = parseFloat(dataFrequency) || 87.5;
           const newAntenna = getCurrentAntennaValue();
           const newPs = dataPs;
-          const newTooltip = tooltipValue;
 
           const autoStationName = (dataStationNameElement && dataStationNameElement.offsetParent !== null)
             ? dataStationNameElement.textContent.trim()
@@ -716,8 +921,8 @@ function updateButtons() {
           const bankLabel = bankDisplayNames[bankNames.indexOf(buttonBank)] || buttonBank;
 
           const userInput = await showPresetPrompt(
-            `保存预设 #${index + 1} 到 ${bankLabel}`,
-            `频率: ${newFrequency} MHz`,
+            tf('saveTitle', { n: index + 1, bank: bankLabel }),
+            tf('saveInfo', { freq: newFrequency }),
             suggestedName
           );
 
@@ -728,20 +933,28 @@ function updateButtons() {
           buttonValues[index] = newFrequency;
           antennaValues[index] = newAntenna;
           psValues[index] = newPs;
-          tooltipValues[index] = newTooltip;
           stationNameValues[index] = userInput.trim() || autoStationName;
 
           updateButton(button, buttonValues[index], index);
+          saveToLocalStorage(buttonBank, buttonValues, antennaValues, psValues, stationNameValues);
 
           if (typeof sendToast === 'function') {
-            let antennaToast = optionSaveAntenna
-              ? ` (Ant ${optionAntennaDisplay === 'letter'
-                  ? String.fromCharCode(65 + Number(getCurrentAntennaValue()))
-                  : Number(getCurrentAntennaValue()) + 1})`
+            const antennaNumber = getCurrentAntennaValue();
+            const antennaText = optionSaveAntenna
+              ? (optionAntennaDisplay === 'letter'
+                  ? String.fromCharCode(65 + Number(antennaNumber))
+                  : Number(antennaNumber) + 1)
               : '';
-            const nameText = stationNameValues[index] ? ` <i>(${stationNameValues[index]})</i>` : '';
+            const nameText = stationNameValues[index]
+              ? tf('savedName', { name: escapeHtml(stationNameValues[index]) })
+              : '';
             sendToast('info', 'Preset Buttons',
-              `预设 <strong>#${index + 1}</strong>${nameText} 已保存到 <b>${bankLabel}</b>${antennaToast}`,
+              tf('savedToast', {
+                n: index + 1,
+                name: nameText,
+                bank: escapeHtml(bankLabel),
+                ant: optionSaveAntenna ? tf('antSuffix', { ant: antennaText }) : ''
+              }),
               false, false);
           }
           console.log(`[${pluginName}] Preset saved:`,
@@ -759,8 +972,6 @@ function updateButtons() {
               if (optionSaveAntenna && antennaInput && antennaInput !== getCurrentAntennaValue()) socket.send("Z" + antennaInput);
             }
 
-            currentPresetIndex = index;
-            currentPresetBank = buttonBank;
             lastUsedPreset = {bank: buttonBank, index: index};
 
             setTimeout(highlightActivePreset, 200);
@@ -848,41 +1059,11 @@ function updateButtons() {
               }
             }
 
-            currentPresetIndex = index;
-            currentPresetBank = buttonBank;
             lastUsedPreset = { bank: buttonBank, index: index };
 
             setTimeout(highlightActivePreset, 10);
           }
         }
-
-        button.addEventListener('keydown', function(e) {
-          if (e.shiftKey && e.key === 'S') {
-            let dataFrequencyElement = document.getElementById('data-frequency');
-            let dataPsElement = document.getElementById('data-ps');
-            let dataStationNameElement = document.getElementById('data-station-name');
-            let dataFrequency = dataFrequencyElement ? dataFrequencyElement.textContent : '87.5';
-            let dataPs = dataPsElement ? dataPsElement.textContent : '';
-
-            buttonValues[index] = parseFloat(dataFrequency) || 87.5;
-            antennaValues[index] = getCurrentAntennaValue();
-            psValues[index] = dataPs;
-            tooltipValues[index] = getTooltipValue() || '';
-            if (!stationNameValues[index]) {
-              stationNameValues[index] = (dataStationNameElement && dataStationNameElement.offsetParent !== null)
-                ? dataStationNameElement.textContent.trim()
-                : dataPs.trim();
-            }
-            updateButton(button, buttonValues[index], index);
-          } else if (e.shiftKey && e.key === 'R') {
-            buttonValues[index] = 87.5;
-            antennaValues[index] = '';
-            psValues[index] = '';
-            tooltipValues[index] = '';
-            stationNameValues[index] = '';
-            updateButton(button, buttonValues[index], index);
-          }
-        });
 
         button.addEventListener('mousedown', function(e) {
           if (e.button === 1 || e.ctrlKey || (e.shiftKey && e.button === 0)) {
@@ -890,7 +1071,6 @@ function updateButtons() {
               buttonValues[index] = 87.5;
               antennaValues[index] = '';
               psValues[index] = '';
-              tooltipValues[index] = '';
               stationNameValues[index] = '';
             } else if (e.ctrlKey) {
               let dataFrequencyElement = document.getElementById('data-frequency');
@@ -902,7 +1082,6 @@ function updateButtons() {
               buttonValues[index] = parseFloat(dataFrequency) || 87.5;
               antennaValues[index] = getCurrentAntennaValue();
               psValues[index] = dataPs;
-              tooltipValues[index] = getTooltipValue() || '';
               if (!stationNameValues[index]) {
                 stationNameValues[index] = (dataStationNameElement && dataStationNameElement.offsetParent !== null)
                   ? dataStationNameElement.textContent.trim()
@@ -910,6 +1089,7 @@ function updateButtons() {
               }
             }
             updateButton(button, buttonValues[index], index);
+            saveToLocalStorage(buttonBank, buttonValues, antennaValues, psValues, stationNameValues);
           }
         });
 
@@ -918,7 +1098,6 @@ function updateButtons() {
           const psValue = psValues[index] || '';
           const stationName = stationNameValues[index] || '';
           const displayName = stationName.trim() || psValue.trim();
-          const tooltipValue = tooltipValues[index] || stationName || psValue;
 
           button.innerHTML = '';
           button.style.position = "relative";
@@ -927,7 +1106,7 @@ function updateButtons() {
 
           if (antennaInput && optionSaveAntenna) {
             const antSpan = document.createElement('span');
-            antSpan.className = 'preset-ant';
+            antSpan.className = 'bpp-preset-ant';
             antSpan.textContent = optionAntennaDisplay === 'letter'
               ? String.fromCharCode(65 + Number(antennaInput))
               : Number(antennaInput) + 1;
@@ -935,24 +1114,21 @@ function updateButtons() {
           }
 
           const freqSpan = document.createElement('span');
-          freqSpan.className = 'preset-freq';
+          freqSpan.className = 'bpp-preset-freq';
           freqSpan.textContent = formatValue(value).trim();
           button.appendChild(freqSpan);
 
           if (displayName) {
             const nameSpan = document.createElement('span');
-            nameSpan.className = 'preset-name';
+            nameSpan.className = 'bpp-preset-name';
             nameSpan.textContent = displayName;
             button.appendChild(nameSpan);
           }
-
-          button.setAttribute('data-tooltip', tooltipValue.trim());
-
-          saveToLocalStorage(buttonBank, buttonValues, antennaValues, psValues, tooltipValues, stationNameValues);
         }
 
         function formatValue(value) {
-          if (value === undefined) {
+          value = Number(value);
+          if (!Number.isFinite(value)) {
             value = 87.5;
           }
 
@@ -980,13 +1156,16 @@ function updateButtons() {
             e.preventDefault();
             e.stopPropagation();
             const currentName = stationNameValues[index] || psValues[index] || '';
-            const newName = prompt('Edit station name for preset #' + (index + 1) + ':', currentName);
+            const newName = prompt(tf('nameEditTitle', { n: index + 1 }), currentName);
             if (newName !== null) {
               stationNameValues[index] = newName.trim();
               updateButton(button, buttonValues[index], index);
-              saveToLocalStorage(buttonBank, buttonValues, antennaValues, psValues, tooltipValues, stationNameValues);
+              saveToLocalStorage(buttonBank, buttonValues, antennaValues, psValues, stationNameValues);
               if (typeof sendToast === 'function') {
-                sendToast('info', 'Preset Buttons', `Station name updated to <strong>${newName.trim() || '(empty)'}</strong> for preset #${index + 1}.`, false, false);
+                sendToast('info', 'Preset Buttons', tf('nameUpdated', {
+                  n: index + 1,
+                  name: newName.trim() ? escapeHtml(newName.trim()) : t('nameEmpty')
+                }), false, false);
               }
             }
           });
@@ -1006,17 +1185,17 @@ function updateButtons() {
 
 // ===== Bank Selector Card =====
 function createBankSelectCard() {
-  const existing = document.getElementById('preset-bank-select-card');
+  const existing = document.getElementById('bpp-bank-select-card');
   if (existing) existing.remove();
 
   const card = document.createElement('div');
-  card.id = 'preset-bank-select-card';
-  card.className = 'preset-control-card preset-bank-card';
+  card.id = 'bpp-bank-select-card';
+  card.className = 'bpp-control-card bpp-bank-card';
   if (bankDisplayAll) card.style.display = 'none';
 
   const label = document.createElement('div');
-  label.className = 'bank-card-label';
-  label.textContent = bankName;
+  label.className = 'bpp-bank-card-label';
+  label.textContent = t('bankLabel');
   card.appendChild(label);
 
   const select = document.createElement('select');
@@ -1038,7 +1217,7 @@ function createBankSelectCard() {
   });
 
   card.appendChild(select);
-  const menuEl = document.getElementById('preset-menu-card');
+  const menuEl = document.getElementById('bpp-menu-card');
   if (menuEl) {
     buttonContainer.insertBefore(card, menuEl);
   } else {
@@ -1046,30 +1225,41 @@ function createBankSelectCard() {
   }
 }
 
+// 全局只注册一次：点击页面其它位置时关闭已打开的菜单
+document.addEventListener('click', function () {
+  document.querySelectorAll('.bpp-menu-dropdown.show').forEach(function (el) {
+    el.classList.remove('show');
+  });
+  document.querySelectorAll('.bpp-menu-card.bpp-dropdown-open').forEach(function (el) {
+    el.classList.remove('bpp-dropdown-open');
+  });
+});
+
 // ===== Menu Card =====
 function createMenuCard() {
-  const existing = document.getElementById('preset-menu-card');
+  const existing = document.getElementById('bpp-menu-card');
   if (existing) existing.remove();
 
   const card = document.createElement('div');
-  card.id = 'preset-menu-card';
-  card.className = 'preset-control-card preset-menu-card';
+  card.id = 'bpp-menu-card';
+  card.className = 'bpp-control-card bpp-menu-card';
   card.style.position = 'relative';
 
   const icon = document.createElement('div');
-  icon.className = 'menu-icon';
+  icon.className = 'bpp-menu-icon';
   icon.innerHTML = '<i class="fa-solid fa-bars"></i>';
   card.appendChild(icon);
 
   const label = document.createElement('div');
-  label.className = 'menu-label';
+  label.className = 'bpp-menu-label';
   label.textContent = t('menu');
   card.appendChild(label);
 
   const dropdown = document.createElement('div');
-  dropdown.className = 'preset-menu-dropdown';
+  dropdown.className = 'bpp-menu-dropdown';
   dropdown.innerHTML = `
     <button id="menu-toggle-display-all"><i class="fa-solid fa-table-cells"></i>${t('showAll')}</button>
+    <button id="menu-rename-bank"><i class="fa-solid fa-pen"></i>${t('renameBank')}</button>
     <button id="menu-import"><i class="fa-solid fa-file-import"></i>${t('import')}</button>
     <button id="menu-export"><i class="fa-solid fa-file-export"></i>${t('export')}</button>
     <button id="menu-cloud-load"><i class="fa-solid fa-cloud-arrow-down"></i>${t('cloudLoad')}</button>
@@ -1077,39 +1267,44 @@ function createMenuCard() {
   `;
   card.appendChild(dropdown);
 
+  if (bankDisplayAll) {
+    dropdown.querySelector('#menu-rename-bank').style.display = 'none';
+  }
+
   card.addEventListener('click', function(e) {
     e.stopPropagation();
     const isOpen = dropdown.classList.toggle('show');
-    card.classList.toggle('dropdown-open', isOpen);
-  });
-
-  document.addEventListener('click', function() {
-    dropdown.classList.remove('show');
-    card.classList.remove('dropdown-open');
+    card.classList.toggle('bpp-dropdown-open', isOpen);
   });
 
   dropdown.querySelector('#menu-toggle-display-all').addEventListener('click', function(e) {
     e.stopPropagation();
     dropdown.classList.remove('show');
-    card.classList.remove('dropdown-open');
+    card.classList.remove('bpp-dropdown-open');
     setDisplayAll(!bankDisplayAll);
+  });
+  dropdown.querySelector('#menu-rename-bank').addEventListener('click', function(e) {
+    e.stopPropagation();
+    dropdown.classList.remove('show');
+    card.classList.remove('bpp-dropdown-open');
+    renameCurrentBank();
   });
   dropdown.querySelector('#menu-import').addEventListener('click', function(e) {
     e.stopPropagation();
     dropdown.classList.remove('show');
-    card.classList.remove('dropdown-open');
+    card.classList.remove('bpp-dropdown-open');
     createFileInputAndImport();
   });
   dropdown.querySelector('#menu-export').addEventListener('click', function(e) {
     e.stopPropagation();
     dropdown.classList.remove('show');
-    card.classList.remove('dropdown-open');
+    card.classList.remove('bpp-dropdown-open');
     exportLocalStorageToFile();
   });
   dropdown.querySelector('#menu-cloud-load').addEventListener('click', function(e) {
     e.stopPropagation();
     dropdown.classList.remove('show');
-    card.classList.remove('dropdown-open');
+    card.classList.remove('bpp-dropdown-open');
     manualLoadFromServer();
   });
 
@@ -1117,15 +1312,85 @@ function createMenuCard() {
   dropdown.querySelector('#menu-lang-switch').addEventListener('click', function(e) {
     e.stopPropagation();
     dropdown.classList.remove('show');
-    card.classList.remove('dropdown-open');
+    card.classList.remove('bpp-dropdown-open');
 
     currentLang = currentLang === 'cn' ? 'en' : 'cn';
     localStorage.setItem(LANG_KEY, currentLang);
 
-    createMenuCard(); // 重建菜单，应用新语言
+    applyLanguage();
   });
 
   buttonContainer.appendChild(card);
+}
+
+// ===== Rename current bank =====
+async function renameCurrentBank() {
+  if (bankDisplayAll) {
+    if (typeof sendToast === 'function') {
+      sendToast('info', 'Preset Buttons', t('renameBankDisabled'), false, false);
+    }
+    return;
+  }
+
+  const bank = currentBank;
+  const index = bankNames.indexOf(bank);
+  if (index === -1) return;
+
+  const oldDisplayName = bankDisplayNames[index] || bank;
+
+  const input = await showPresetPrompt(
+    tf('renameBankTitle', { bank: oldDisplayName }),
+    t('renameBankInfo'),
+    oldDisplayName
+  );
+  if (input === null) return;
+
+  let names = [];
+  try {
+    const stored = JSON.parse(localStorage.getItem('bppBankNames'));
+    if (Array.isArray(stored)) {
+      names = stored.map(function (value) {
+        return value === null || value === undefined ? '' : String(value);
+      });
+    }
+  } catch (e) {
+    names = [];
+  }
+  while (names.length < bankQuantity) names.push('');
+  names[index] = input.trim();
+  try {
+    localStorage.setItem('bppBankNames', JSON.stringify(names));
+  } catch (e) {
+    if (typeof sendToast === 'function') {
+      sendToast('error', 'Preset Buttons', tf('storageError', { msg: e.message }), false, true);
+    }
+    return;
+  }
+
+  bankDisplayNames = getBankDisplayNames();
+  updateButtons();
+  updateBankTitle();
+
+  if (typeof sendToast === 'function') {
+    const newDisplayName = bankDisplayNames[index] || bank;
+    if (input.trim()) {
+      sendToast('info', 'Preset Buttons', tf('bankRenamed', {
+        bank: escapeHtml(oldDisplayName),
+        name: escapeHtml(newDisplayName)
+      }), false, false);
+    } else {
+      sendToast('info', 'Preset Buttons', tf('bankRenamedDefault', {
+        bank: escapeHtml(oldDisplayName)
+      }), false, false);
+    }
+  }
+}
+
+// ===== 切换语言后刷新所有动态文案 =====
+function applyLanguage() {
+  refreshSettingsLabels();
+  updateButtons();
+  updateBankTitle();
 }
 
 // ===== 显示全部 切换 =====
@@ -1141,7 +1406,7 @@ function setDisplayAll(enabled) {
 
   localStorage.setItem(DISPLAY_ALL_KEY, bankDisplayAll);
 
-  const bankCard = document.getElementById('preset-bank-select-card');
+  const bankCard = document.getElementById('bpp-bank-select-card');
   if (bankCard) bankCard.style.display = bankDisplayAll ? 'none' : '';
 
   updateButtons();
@@ -1166,214 +1431,14 @@ updateBankTitle();
 
 startFrequencyMonitoring();
 
-function initialiseKeyboardNavigation() {
-  const container = document.getElementById('presets-grid');
-  if (!container) {
-    setTimeout(initialiseKeyboardNavigation, 100);
-    return;
-  }
-
-  const initializeFromHighlighted = () => {
-    const highlightedButtons = container.querySelectorAll('button.preset-active');
-
-    if (highlightedButtons.length > 0) {
-      const firstHighlighted = highlightedButtons[0];
-      const buttonId = firstHighlighted.id;
-
-      if (bankDisplayAll) {
-        const match = buttonId.match(/setFrequencyButton([A-Z])(\d+)/);
-        if (match) {
-          currentPresetBank = match[1];
-          currentPresetIndex = parseInt(match[2]);
-          console.log(`[${pluginName}] Keyboard navigation initialised from highlighted preset: ${currentPresetBank}${currentPresetIndex + 1}`);
-        }
-      } else {
-        const match = buttonId.match(/setFrequencyButton(\d+)/);
-        if (match) {
-          currentPresetIndex = parseInt(match[1]);
-          currentPresetBank = currentBank;
-          console.log(`[${pluginName}] Keyboard navigation initialised from highlighted preset: ${currentPresetBank}${currentPresetIndex + 1}`);
-        }
-      }
-      return true;
-    }
-    return false;
-  };
-
-  const waitForButtons = () => {
-    const allButtons = container.querySelectorAll('button');
-    if (allButtons.length === 0) {
-      setTimeout(waitForButtons, 50);
-      return;
-    }
-
-    if (initializeFromHighlighted()) {
-      return;
-    }
-
-    const observer = new MutationObserver(() => {
-      if (initializeFromHighlighted()) {
-        observer.disconnect();
-      }
-    });
-
-    observer.observe(container, {
-      attributes: true,
-      attributeFilter: ['class'],
-      subtree: true
-    });
-
-    setTimeout(() => {
-      observer.disconnect();
-    }, 2000);
-  };
-
-  waitForButtons();
-}
-
-initialiseKeyboardNavigation();
-
-function getAllVisiblePresets() {
-  const presets = [];
-
-  if (bankDisplayAll) {
-    for (let bankIndex = 0; bankIndex < bankQuantity; bankIndex++) {
-      const bank = bankNames[bankIndex];
-      const storedData = getStoredData(bank);
-      const buttonValues = storedData.values || [];
-
-      for (let presetIndex = 0; presetIndex < presetCount; presetIndex++) {
-        presets.push({
-          bank: bank,
-          index: presetIndex,
-          frequency: buttonValues[presetIndex] || 87.5,
-          buttonId: `setFrequencyButton${bank}${presetIndex}`
-        });
-      }
-    }
-  } else {
-    const storedData = getStoredData(currentBank);
-    const buttonValues = storedData.values || [];
-
-    for (let presetIndex = 0; presetIndex < presetCount; presetIndex++) {
-      presets.push({
-        bank: currentBank,
-        index: presetIndex,
-        frequency: buttonValues[presetIndex] || 87.5,
-        buttonId: `setFrequencyButton${presetIndex}`
-      });
-    }
-  }
-
-  return presets;
-}
-
-function getCurrentPresetPosition() {
-  const allPresets = getAllVisiblePresets();
-
-  for (let i = 0; i < allPresets.length; i++) {
-    if (allPresets[i].bank === currentPresetBank && allPresets[i].index === currentPresetIndex) {
-      return i;
-    }
-  }
-
-  return 0;
-}
-
-function getNextPreset() {
-  const allPresets = getAllVisiblePresets();
-  const currentPosition = getCurrentPresetPosition();
-  const nextPosition = (currentPosition + 1) % allPresets.length;
-  return allPresets[nextPosition];
-}
-
-function getPreviousPreset() {
-  const allPresets = getAllVisiblePresets();
-  const currentPosition = getCurrentPresetPosition();
-  const prevPosition = (currentPosition - 1 + allPresets.length) % allPresets.length;
-  return allPresets[prevPosition];
-}
-
-function navigateToNextPreset() {
-  if (!hasUsedKeyboardNavigation) {
-    const highlightedPresets = document.querySelectorAll('#presets-grid button.preset-active');
-
-    if (highlightedPresets.length === 0) {
-      hasUsedKeyboardNavigation = true;
-      const currentPreset = {
-        bank: currentPresetBank,
-        index: currentPresetIndex,
-        buttonId: bankDisplayAll ? `setFrequencyButton${currentPresetBank}${currentPresetIndex}` : `setFrequencyButton${currentPresetIndex}`
-      };
-      recallPreset(currentPreset);
-      return;
-    } else {
-      hasUsedKeyboardNavigation = true;
-    }
-  }
-
-  const nextPreset = getNextPreset();
-  recallPreset(nextPreset);
-}
-
-function navigateToPreviousPreset() {
-  if (!hasUsedKeyboardNavigation) {
-    const highlightedPresets = document.querySelectorAll('#presets-grid button.preset-active');
-
-    if (highlightedPresets.length === 0) {
-      hasUsedKeyboardNavigation = true;
-      const currentPreset = {
-        bank: currentPresetBank,
-        index: currentPresetIndex,
-        buttonId: bankDisplayAll ? `setFrequencyButton${currentPresetBank}${currentPresetIndex}` : `setFrequencyButton${currentPresetIndex}`
-      };
-      recallPreset(currentPreset);
-      return;
-    } else {
-      hasUsedKeyboardNavigation = true;
-    }
-  }
-
-  const prevPreset = getPreviousPreset();
-  recallPreset(prevPreset);
-}
-
-function recallPreset(preset) {
-  const storedData = getStoredData(preset.bank);
-  const buttonValues = storedData.values;
-  const antennaValues = storedData.antennas || [];
-
-  if (buttonValues && buttonValues[preset.index] !== undefined) {
-    const presetInput = buttonValues[preset.index];
-    const antennaInput = antennaValues[preset.index];
-
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send("T" + (Math.round((presetInput).toFixed(3) * 1000)));
-      if (optionSaveAntenna && antennaInput && antennaInput !== getCurrentAntennaValue()) socket.send("Z" + antennaInput);
-    }
-
-    currentPresetIndex = preset.index;
-    currentPresetBank = preset.bank;
-    lastUsedPreset = {bank: preset.bank, index: preset.index};
-
-    const dataFrequencyElement = document.getElementById('data-frequency');
-    if (!dataFrequencyElement) return;
-    const currentFrequency = parseFloat(dataFrequencyElement.textContent) || 0;
-
-    if (currentFrequency === presetInput) setTimeout(highlightActivePreset, 10);
-
-    console.log(`[${pluginName}] Keyboard shortcut:`, presetInput, preset.bank, (preset.index + 1));
-  }
-}
-
 function highlightActivePreset() {
   const dataFrequencyElement = document.getElementById('data-frequency');
   if (!optionHighlightSelectedPreset || !dataFrequencyElement) return;
 
   const currentFrequency = parseFloat(dataFrequencyElement.textContent) || 0;
 
-  const allButtons = document.querySelectorAll('#presets-grid .preset-btn');
-  allButtons.forEach(btn => btn.classList.remove('preset-active'));
+  const allButtons = document.querySelectorAll('#bpp-presets-grid .bpp-preset-btn');
+  allButtons.forEach(btn => btn.classList.remove('bpp-preset-active'));
 
   if (lastUsedPreset) {
     const lastPresetData = getStoredData(lastUsedPreset.bank);
@@ -1382,11 +1447,11 @@ function highlightActivePreset() {
 
       if (Math.abs(currentFrequency - lastPresetFreq) < 0.001) {
         const buttonId = bankDisplayAll ?
-          `setFrequencyButton${lastUsedPreset.bank}${lastUsedPreset.index}` :
-          `setFrequencyButton${lastUsedPreset.index}`;
+          `bpp-setFrequencyButton${lastUsedPreset.bank}${lastUsedPreset.index}` :
+          `bpp-setFrequencyButton${lastUsedPreset.index}`;
         const button = document.getElementById(buttonId);
         if (button) {
-          button.classList.add('preset-active');
+          button.classList.add('bpp-preset-active');
         }
         return;
       }
@@ -1403,9 +1468,9 @@ function highlightActivePreset() {
         const presetFreq = parseFloat(buttonValues[i]) || 0;
 
         if (Math.abs(currentFrequency - presetFreq) < 0.001) {
-          const button = document.getElementById(`setFrequencyButton${bank}${i}`);
+          const button = document.getElementById(`bpp-setFrequencyButton${bank}${i}`);
           if (button) {
-            button.classList.add('preset-active');
+            button.classList.add('bpp-preset-active');
           }
         }
       }
@@ -1418,9 +1483,9 @@ function highlightActivePreset() {
       const presetFreq = parseFloat(buttonValues[i]) || 0;
 
       if (Math.abs(currentFrequency - presetFreq) < 0.001) {
-        const button = document.getElementById(`setFrequencyButton${i}`);
+        const button = document.getElementById(`bpp-setFrequencyButton${i}`);
         if (button) {
-          button.classList.add('preset-active');
+          button.classList.add('bpp-preset-active');
         }
       }
     }
@@ -1428,7 +1493,6 @@ function highlightActivePreset() {
 }
 
 function startFrequencyMonitoring() {
-  const monitorEveryFrequencyChange = true;
   if (frequencyObserver) {
     frequencyObserver.disconnect();
   }
@@ -1444,7 +1508,6 @@ function startFrequencyMonitoring() {
       if (mutation.type === 'childList' || mutation.type === 'characterData') {
         setTimeout(() => {
           highlightActivePreset();
-          if (monitorEveryFrequencyChange) updateKeyboardNavigationPosition();
         }, 0);
       }
     });
@@ -1459,66 +1522,20 @@ function startFrequencyMonitoring() {
   highlightActivePreset();
 }
 
-function updateKeyboardNavigationPosition() {
-  const highlightedButtons = document.querySelectorAll('#presets-grid button.preset-active');
-
-  if (highlightedButtons.length > 0) {
-    const firstHighlighted = highlightedButtons[0];
-    const buttonId = firstHighlighted.id;
-
-    if (bankDisplayAll) {
-      const match = buttonId.match(/setFrequencyButton([A-Z])(\d+)/);
-      if (match) {
-        currentPresetBank = match[1];
-        currentPresetIndex = parseInt(match[2]);
-      }
-    } else {
-      const match = buttonId.match(/setFrequencyButton(\d+)/);
-      if (match) {
-        currentPresetIndex = parseInt(match[1]);
-        currentPresetBank = currentBank;
-      }
-    }
+// Insert the preset grid after the main controls, with a fallback to the end of #wrapper.
+(function insertPresetContainer() {
+  const wrapperEl = document.getElementById('wrapper');
+  if (!wrapperEl) {
+    console.warn(`[${pluginName}] #wrapper not found; preset buttons were not inserted.`);
+    return;
   }
-}
-
-document.addEventListener('keydown', function(e) {
-  const activeElement = document.activeElement;
-  const isInputFocused = activeElement && (
-    activeElement.tagName === 'INPUT' ||
-    activeElement.tagName === 'TEXTAREA' ||
-    activeElement.contentEditable === 'true'
-  );
-
-  if (!isInputFocused) {
-    if (e.key === ']') {
-      if (!keysPressed.has(']')) {
-        keysPressed.add(']');
-        e.preventDefault();
-        navigateToNextPreset();
-      }
-    }
-    else if (e.key === '[') {
-      if (!keysPressed.has('[')) {
-        keysPressed.add('[');
-        e.preventDefault();
-        navigateToPreviousPreset();
-      }
-    }
+  const anchor = wrapperEl.querySelector('.flex-container');
+  if (anchor && anchor.parentNode) {
+    anchor.parentNode.insertBefore(buttonWrapper, anchor.nextSibling);
+  } else {
+    wrapperEl.appendChild(buttonWrapper);
   }
-});
-
-document.addEventListener('keyup', function(e) {
-  if (e.key === ']' || e.key === '[') {
-    keysPressed.delete(e.key);
-  }
-});
-
-const container = document.querySelector('.wrapper-outer #wrapper .flex-container') || document.querySelector('#wrapper-outer #wrapper .flex-container');
-
-if (document.getElementById('rt-container')) {
-  container.parentNode.insertBefore(buttonWrapper, container.nextSibling);
-}
+})();
 
 // ============================================================
 // 显示/隐藏 核心逻辑
@@ -1527,10 +1544,10 @@ function toggleButtonContainer(statusToast) {
   const isHidden = JSON.parse(localStorage.getItem(DISPLAY_KEY_ButtonPresets)) == true;
   if (isHidden) {
     if (typeof sendToast === 'function' && statusToast) {
-      sendToast('info', 'Preset Buttons', 'Preset Buttons hidden.', false, false);
+      sendToast('info', 'Preset Buttons', t('hiddenToast'), false, false);
       console.log(`[${pluginName}] Button Preset plugin hidden`);
     }
-    let wrapper = document.getElementById('plugin-presets-container');
+    let wrapper = document.getElementById('bpp-presets-container');
     if (wrapper) {
       wrapper.style.setProperty('display', 'none');
       wrapper.style.setProperty('margin', '0');
@@ -1539,10 +1556,10 @@ function toggleButtonContainer(statusToast) {
     }
   } else {
     if (typeof sendToast === 'function' && statusToast) {
-      sendToast('info', 'Preset Buttons', 'Preset Buttons restored.', false, false);
+      sendToast('info', 'Preset Buttons', t('restoredToast'), false, false);
       console.log(`[${pluginName}] Button Preset plugin restored`);
     }
-    let wrapper = document.getElementById('plugin-presets-container');
+    let wrapper = document.getElementById('bpp-presets-container');
     if (wrapper && window.location.pathname !== '/setup') {
       wrapper.style.setProperty('display', 'flex');
       wrapper.style.setProperty('margin-top', '20px');
@@ -1564,7 +1581,7 @@ function AdditionalCheckboxesButtonPresets() {
       return false;
     }
 
-    if (document.getElementById('hide-preset-buttons')) {
+    if (document.getElementById('bpp-hide-preset-buttons')) {
       return true;
     }
 
@@ -1572,11 +1589,11 @@ function AdditionalCheckboxesButtonPresets() {
     newDiv.className = 'form-group';
     newDiv.innerHTML = `
       <div class="switch flex-container flex-phone flex-phone-column flex-phone-center">
-        <input type="checkbox" tabindex="0" id="hide-preset-buttons"
-               aria-label="Hide preset buttons">
-        <label for="hide-preset-buttons" class="tooltip"
-               data-tooltip="Enable if you do not want to use the preset buttons."></label>
-        <span class="text-smaller text-uppercase text-bold color-4 p-10">Hide Preset Buttons</span>
+        <input type="checkbox" tabindex="0" id="bpp-hide-preset-buttons"
+               aria-label="${t('hideSettingsLabel')}">
+        <label for="bpp-hide-preset-buttons" class="tooltip"
+               data-tooltip="${t('hideSettingsTooltip')}"></label>
+        <span class="text-smaller text-uppercase text-bold color-4 p-10">${t('hideSettingsLabel')}</span>
       </div>
     `;
 
@@ -1588,7 +1605,7 @@ function AdditionalCheckboxesButtonPresets() {
   function tryInject() {
     if (!insertHtmlAfterLastCheckbox()) return false;
 
-    const cb = document.getElementById('hide-preset-buttons');
+    const cb = document.getElementById('bpp-hide-preset-buttons');
     if (!cb) return false;
 
     const isHidden = localStorage.getItem(DISPLAY_KEY_ButtonPresets) === 'true';
@@ -1625,17 +1642,17 @@ function AdditionalCheckboxesDisplayAll() {
   function insertHtml() {
     const checkboxes = document.querySelectorAll('.modal-panel-content .form-group');
     if (checkboxes.length === 0) return false;
-    if (document.getElementById('show-all-preset-buttons')) return true;
+    if (document.getElementById('bpp-show-all-preset-buttons')) return true;
 
     const newDiv = document.createElement('div');
     newDiv.className = 'form-group';
     newDiv.innerHTML = `
       <div class="switch flex-container flex-phone flex-phone-column flex-phone-center">
-        <input type="checkbox" tabindex="0" id="show-all-preset-buttons"
-               aria-label="Show all preset buttons">
-        <label for="show-all-preset-buttons" class="tooltip"
-               data-tooltip="Enable to display all preset banks on screen."></label>
-        <span class="text-smaller text-uppercase text-bold color-4 p-10">Show All Presets</span>
+        <input type="checkbox" tabindex="0" id="bpp-show-all-preset-buttons"
+               aria-label="${t('showAllSettingsLabel')}">
+        <label for="bpp-show-all-preset-buttons" class="tooltip"
+               data-tooltip="${t('showAllSettingsTooltip')}"></label>
+        <span class="text-smaller text-uppercase text-bold color-4 p-10">${t('showAllSettingsLabel')}</span>
       </div>
     `;
 
@@ -1646,7 +1663,7 @@ function AdditionalCheckboxesDisplayAll() {
 
   function tryInject() {
     if (!insertHtml()) return false;
-    const cb = document.getElementById('show-all-preset-buttons');
+    const cb = document.getElementById('bpp-show-all-preset-buttons');
     if (!cb) return false;
 
     cb.checked = localStorage.getItem(DISPLAY_ALL_KEY) === 'true';
@@ -1667,6 +1684,24 @@ function AdditionalCheckboxesDisplayAll() {
   });
   observer.observe(document.body, { childList: true, subtree: true });
   setTimeout(() => observer.disconnect(), 10000);
+}
+
+function refreshSettingsLabels() {
+  const settings = [
+    ['bpp-hide-preset-buttons', 'hideSettingsLabel', 'hideSettingsTooltip'],
+    ['bpp-show-all-preset-buttons', 'showAllSettingsLabel', 'showAllSettingsTooltip']
+  ];
+  settings.forEach(function (entry) {
+    const input = document.getElementById(entry[0]);
+    if (!input) return;
+    const group = input.closest('.form-group');
+    if (!group) return;
+    const label = group.querySelector('label');
+    const textEl = group.querySelector('span');
+    if (label) label.setAttribute('data-tooltip', t(entry[2]));
+    if (textEl) textEl.textContent = t(entry[1]);
+    input.setAttribute('aria-label', t(entry[1]));
+  });
 }
 
 // 暂时不向settings面板注入"SHOW ALL PRESETS"
@@ -1700,7 +1735,6 @@ function exportLocalStorageToFile() {
       values: storedData.values,
       antennas: storedData.antennas,
       ps: storedData.ps,
-      tooltips: storedData.tooltips,
       stationNames: storedData.stationNames
     };
   });
@@ -1735,7 +1769,8 @@ function exportLocalStorageToFile() {
   URL.revokeObjectURL(url);
 
   if (typeof sendToast === 'function') {
-    sendToast('success', 'Preset Buttons Export', `All ${bankQuantity} banks (${presetCount} presets each) exported successfully.`, false, false);
+    sendToast('success', 'Preset Buttons Export',
+      tf('exported', { banks: bankQuantity, count: presetCount }), false, false);
   }
 }
 
@@ -1761,78 +1796,44 @@ function createFileInputAndImport() {
 function importLocalStorageFromFile(file) {
   const reader = new FileReader();
 
-  reader.onload = function(event) {
+  reader.onload = async function(event) {
     try {
       const data = JSON.parse(event.target.result);
       let importedCount = 0;
       let isNewFormat = false;
 
-      if (data.banks && typeof data.banks === 'object') {
+      if (data && data.banks && typeof data.banks === 'object' && !Array.isArray(data.banks)) {
         isNewFormat = true;
-
-        if (data.bankNames && Array.isArray(data.bankNames)) {
-          const customNames = [];
-          for (let i = 0; i < bankQuantity; i++) {
-            customNames.push(data.bankNames[i] || '');
-          }
-          localStorage.setItem('buttonPresetsBankNames', JSON.stringify(customNames));
-          bankDisplayNames = getBankDisplayNames();
-        }
-
-        if (data.settings) {
-          if (data.settings.displayAll !== undefined) {
-            localStorage.setItem(DISPLAY_ALL_KEY, data.settings.displayAll);
-            bankDisplayAll = data.settings.displayAll;
-          }
-          if (data.settings.hidden !== undefined) {
-            localStorage.setItem(DISPLAY_KEY_ButtonPresets, data.settings.hidden);
-          }
-          if (data.settings.savedDefaultBank !== undefined) {
-            localStorage.setItem(SAVED_BANK_KEY, data.settings.savedDefaultBank);
-            SavedDefaultBank = data.settings.savedDefaultBank;
-          }
-        }
-
-        bankNames.forEach(bank => {
-          if (data.banks[bank]) {
-            const bankData = data.banks[bank];
-            const saveData = {
-              values: bankData.values || [],
-              antennas: bankData.antennas || [],
-              ps: bankData.ps || [],
-              tooltips: bankData.tooltips || [],
-              stationNames: bankData.stationNames || []
-            };
-            localStorage.setItem(`buttonPresets${bank}`, JSON.stringify(saveData));
-            importedCount++;
-          }
-        });
+        const result = await applyConfigData(data);
+        if (result === null) return; // canceled by the user
+        importedCount = result;
       } else {
-        bankNames.forEach(bank => {
-          const key = `buttonPresets${bank}`;
-          if (data[key]) {
-            localStorage.setItem(key, data[key]);
-            importedCount++;
-          }
+        // Legacy flat format: { "buttonPresetsA": {...}, ... }
+        bankNames.forEach(function (bank) {
+          const raw = (data && (data['buttonPresets' + bank] || data[bankKey(bank)])) || null;
+          if (!raw) return;
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          localStorage.setItem(bankKey(bank), JSON.stringify(normalizeBankData(parsed, presetCount)));
+          importedCount++;
         });
+        if (!bankDisplayAll) {
+          currentBank = SavedDefaultBank || 'A';
+        }
+        updateButtons();
+        updateBankTitle();
+        toggleButtonContainer();
       }
-
-      if (!bankDisplayAll) {
-        currentBank = SavedDefaultBank || 'A';
-      }
-
-      updateButtons();
-      updateBankTitle();
-      toggleButtonContainer();
 
       if (typeof sendToast === 'function') {
-        const formatText = isNewFormat ? ' (config format)' : ' (legacy format)';
-        sendToast('success', 'Preset Buttons Import', `Successfully imported <strong>${importedCount}</strong> bank(s)${formatText}.`, false, false);
+        const formatText = isNewFormat ? t('formatConfig') : t('formatLegacy');
+        sendToast('success', 'Preset Buttons Import',
+          tf('imported', { n: importedCount, format: formatText }), false, false);
       }
       console.log(`[${pluginName}] Button Preset config imported successfully (${importedCount} banks)`);
     } catch (e) {
       if (typeof sendToast === 'function') {
-        sendToast('error', 'Preset Buttons Import', 'Error importing preset data: ' + e.message, false, false);
+        sendToast('error', 'Preset Buttons Import',
+          tf('importError', { msg: e.message }), false, false);
       }
       console.error('Unable to import preset config', e);
     }
@@ -1847,11 +1848,14 @@ function importLocalStorageFromFile(file) {
 
 function updateBankTitle() {
   if (!bankTitleEl) return;
-  const nameEl = bankTitleEl.querySelector('.bank-name-text');
+  const prefixEl = bankTitleEl.querySelector('.bpp-bank-label-prefix');
+  const nameEl = bankTitleEl.querySelector('.bpp-bank-name-text');
   if (!nameEl) return;
 
+  if (prefixEl) prefixEl.textContent = t('bankLabel') + ': ';
+
   if (bankDisplayAll) {
-    nameEl.textContent = '全部';
+    nameEl.textContent = t('allBanks');
   } else {
     const idx = bankNames.indexOf(currentBank);
     const displayName = idx >= 0 ? (bankDisplayNames[idx] || currentBank) : currentBank;
@@ -1873,85 +1877,94 @@ function updateBankTitle() {
   console.log(`[${pluginName}] Config path:`, _resolvedConfigPath);
 })();
 
-function buildConfigObject() {
-  const config = {
-    version: pluginVersion + '-mod',
-    lastModified: new Date().toISOString(),
-    presetCount: presetCount,
-    bankQuantity: bankQuantity,
-    bankNames: bankDisplayNames,
-    bankNameKeys: bankNames,
-    settings: {
-      displayAll: localStorage.getItem(DISPLAY_ALL_KEY) === 'true',
-      hidden: localStorage.getItem(DISPLAY_KEY_ButtonPresets) === 'true',
-      savedDefaultBank: localStorage.getItem(SAVED_BANK_KEY) || 'A'
-    },
-    banks: {}
-  };
-
-  bankNames.forEach(bank => {
-    const storedData = getStoredData(bank);
-    config.banks[bank] = {
-      values: storedData.values,
-      antennas: storedData.antennas,
-      ps: storedData.ps,
-      tooltips: storedData.tooltips,
-      stationNames: storedData.stationNames
-    };
+function hasExistingUserData() {
+  if (localStorage.getItem('bppBankNames') !== null) return true;
+  return bankKeys.some(function (bank) {
+    return localStorage.getItem(bankKey(bank)) !== null;
   });
-
-  return config;
 }
 
-function applyConfigData(data) {
-  if (!data || !data.banks) {
+function hasPotentialDataLoss(targetPresetCount, targetBankQuantity) {
+  if (targetPresetCount < presetCount) return true;
+  if (targetBankQuantity < bankQuantity) return true;
+  for (let i = targetBankQuantity; i < bankKeys.length; i++) {
+    if (localStorage.getItem(bankKey(bankKeys[i])) !== null) return true;
+  }
+  return false;
+}
+
+async function applyConfigData(data) {
+  if (!data || typeof data !== 'object' || !data.banks || typeof data.banks !== 'object') {
     throw new Error('Invalid config format');
   }
 
-  if (data.bankNames && Array.isArray(data.bankNames)) {
-    const customNames = [];
-    for (let i = 0; i < bankQuantity; i++) {
-      customNames.push(data.bankNames[i] || '');
-    }
-    localStorage.setItem('buttonPresetsBankNames', JSON.stringify(customNames));
-    bankDisplayNames = getBankDisplayNames();
+  const targetPresetCount = data.presetCount === undefined
+    ? presetCount
+    : clampInt(data.presetCount, minPresetCount, maxPresetCount, presetCount);
+  const targetBankQuantity = data.bankQuantity === undefined
+    ? bankQuantity
+    : clampInt(data.bankQuantity, minBankQuantity, maxBankQuantity, bankQuantity);
+
+  if (hasExistingUserData() && hasPotentialDataLoss(targetPresetCount, targetBankQuantity)) {
+    const proceed = await showConfirmPrompt(
+      t('dataLossTitle'),
+      tf('dataLossInfo', {
+        oldPresets: presetCount,
+        newPresets: targetPresetCount,
+        oldBanks: bankQuantity,
+        newBanks: targetBankQuantity
+      })
+    );
+    if (!proceed) return null;
   }
 
-  if (data.settings) {
+  presetCount = targetPresetCount;
+  bankQuantity = targetBankQuantity;
+  bankNames = bankKeys.slice(0, bankQuantity);
+
+  const customNames = [];
+  for (let i = 0; i < bankQuantity; i++) {
+    const rawName = Array.isArray(data.bankNames) ? data.bankNames[i] : '';
+    customNames.push(rawName === null || rawName === undefined ? '' : String(rawName));
+  }
+  localStorage.setItem('bppBankNames', JSON.stringify(customNames));
+  bankDisplayNames = getBankDisplayNames();
+
+  if (data.settings && typeof data.settings === 'object') {
     if (data.settings.displayAll !== undefined) {
-      localStorage.setItem(DISPLAY_ALL_KEY, data.settings.displayAll);
-      bankDisplayAll = data.settings.displayAll;
+      bankDisplayAll = data.settings.displayAll === true || data.settings.displayAll === 'true';
+      localStorage.setItem(DISPLAY_ALL_KEY, bankDisplayAll);
     }
     if (data.settings.hidden !== undefined) {
-      localStorage.setItem(DISPLAY_KEY_ButtonPresets, data.settings.hidden);
+      const hidden = data.settings.hidden === true || data.settings.hidden === 'true';
+      localStorage.setItem(DISPLAY_KEY_ButtonPresets, hidden);
     }
     if (data.settings.savedDefaultBank !== undefined) {
-      localStorage.setItem(SAVED_BANK_KEY, data.settings.savedDefaultBank);
-      SavedDefaultBank = data.settings.savedDefaultBank;
+      const requestedBank = String(data.settings.savedDefaultBank);
+      SavedDefaultBank = bankNames.includes(requestedBank) ? requestedBank : 'A';
+      localStorage.setItem(SAVED_BANK_KEY, SavedDefaultBank);
     }
+  }
+  if (!bankNames.includes(SavedDefaultBank)) {
+    SavedDefaultBank = 'A';
+    localStorage.setItem(SAVED_BANK_KEY, 'A');
   }
 
   let importedBanks = 0;
-  bankNames.forEach(bank => {
-    if (data.banks[bank]) {
-      const bankData = data.banks[bank];
-      const ensureLength = (arr, fallback, count) => {
-        const result = [...(arr || [])];
-        while (result.length < count) result.push(fallback);
-        return result.slice(0, count);
-      };
-      const saveData = {
-        values: ensureLength(bankData.values, 87.5, presetCount),
-        antennas: ensureLength(bankData.antennas, '', presetCount),
-        ps: ensureLength(bankData.ps, '', presetCount),
-        tooltips: ensureLength(bankData.tooltips, '', presetCount),
-        stationNames: ensureLength(bankData.stationNames, '', presetCount)
-      };
-      localStorage.setItem(`buttonPresets${bank}`, JSON.stringify(saveData));
-      importedBanks++;
-    }
+  bankNames.forEach(function (bank) {
+    const normalized = normalizeBankData(data.banks[bank], presetCount);
+    localStorage.setItem(bankKey(bank), JSON.stringify(normalized));
+    importedBanks++;
   });
 
+  // Drop banks outside the new range so they cannot reappear later.
+  bankKeys.forEach(function (bank) {
+    if (!bankNames.includes(bank)) localStorage.removeItem(bankKey(bank));
+  });
+
+  writeMetaCounts();
+
+  lastUsedPreset = null;
   if (!bankDisplayAll) {
     currentBank = SavedDefaultBank || 'A';
   }
@@ -1964,56 +1977,39 @@ function applyConfigData(data) {
 }
 
 function loadConfigFromServer(showToast) {
-  showToast = !!showToast;
-  return new Promise((resolve, reject) => {
-    const path = _resolvedConfigPath || 'presets_config.json';
-
-    fetch(path + '?t=' + Date.now(), { cache: 'no-store' })
-      .then(response => {
-        if (!response.ok) {
-          reject(new Error(`HTTP ${response.status} at ${path}`));
-          return;
-        }
-        return response.json();
-      })
-      .then(data => {
-        if (!data) {
-          reject(new Error('Empty response'));
-          return;
-        }
-        try {
-          const count = applyConfigData(data);
-          console.log(`[${pluginName}] Config loaded from ${path} (${count} banks)`);
-          if (showToast && typeof sendToast === 'function') {
-            sendToast('success', 'Preset Buttons',
-              `已从服务端加载配置 (${count} 个 bank)<br><small>${path}</small>`, false, false);
-          }
-          resolve(count);
-        } catch (e) {
-          reject(e);
-        }
-      })
-      .catch(err => {
-        reject(err);
-      });
-  });
+  const path = _resolvedConfigPath || 'presets_config.json';
+  return fetch(path + '?t=' + Date.now(), { cache: 'no-store' })
+    .then(function (response) {
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status} at ${path}`);
+      }
+      return response.json();
+    })
+    .then(function (data) {
+      if (!data) throw new Error('Empty response');
+      return applyConfigData(data);
+    })
+    .then(function (count) {
+      if (count === null) return 0;
+      console.log(`[${pluginName}] Config loaded from ${path} (${count} banks)`);
+      if (showToast && typeof sendToast === 'function') {
+        sendToast('success', 'Preset Buttons',
+          tf('loadSuccess', { n: count, path: path }), false, false);
+      }
+      return count;
+    });
 }
 
 function manualLoadFromServer() {
   if (typeof sendToast === 'function') {
-    sendToast('info', 'Preset Buttons', '正在从服务端加载配置...', false, false);
+    sendToast('info', 'Preset Buttons', t('loadProgress'), false, false);
   }
 
   loadConfigFromServer(true)
     .catch(() => {
       if (typeof sendToast === 'function') {
         sendToast('error', 'Preset Buttons',
-          `<strong>未找到配置文件</strong><br>` +
-          `路径：<code>${_resolvedConfigPath}</code><br><br>` +
-          `请将 <code>presets_config.json</code> 放到插件目录：<br>` +
-          `<code>/js/plugins/ButtonPresets/</code><br>` +
-          `<strong>如果以上无误，那么注意是否脚本出错了！</strong>`
-          ,
+          tf('loadError', { path: _resolvedConfigPath }),
           false, true);
       }
     });
